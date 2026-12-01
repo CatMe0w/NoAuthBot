@@ -16,6 +16,7 @@ from noauthbot import checkpoint as checkpoints
 from noauthbot.data.dataset import EvalStream, collate, iter_shard, jpeg_roundtrip, shard_files
 from noauthbot.data.split import PRODUCTION_LAST_CID, is_small
 from noauthbot.decode import AMBIGUOUS_MATCH, Grid, Peak, ambiguous_cells, answer, as_peaks, distance, is_star_variant
+from noauthbot.font import font_size
 from noauthbot.model import build
 from noauthbot.paths import RENDERED
 from noauthbot.peaks import cell_of, cells, peaks
@@ -59,6 +60,7 @@ def predict(checkpoint: dict, sets: tuple[str, ...]) -> list[dict]:
         found = zip(
             batch["key"],
             batch["label"],
+            batch["font"],
             peaks(heat, offset, *sizes),
             peaks(star, None, *sizes),
             peaks(amb, offset, *sizes),
@@ -68,11 +70,12 @@ def predict(checkpoint: dict, sets: tuple[str, ...]) -> list[dict]:
                 "set": name,
                 "key": key,
                 "label": label,
+                "font": font,
                 "heat": centres.tolist(),
                 "star": stars.tolist(),
                 "amb": atoms.tolist(),
             }
-            for key, label, centres, stars, atoms in found
+            for key, label, font, centres, stars, atoms in found
         ]
 
     return [
@@ -97,9 +100,10 @@ def shard_records(job: tuple[str, Path]) -> list[dict]:
     name, shard = job
     records = []
     for key, png, label in iter_shard(shard):
-        found = onnx_model(jpeg_roundtrip(Image.open(io.BytesIO(png)).convert("L")))  # type: ignore
+        gray = jpeg_roundtrip(Image.open(io.BytesIO(png)).convert("L"))
+        found = onnx_model(gray)  # type: ignore
         channels = dict(zip(("heat", "star", "amb"), (rows.tolist() for rows in found)))
-        records.append({"set": name, "key": key, "label": label} | channels)
+        records.append({"set": name, "key": key, "label": label, "font": font_size(np.asarray(gray))} | channels)
     return records
 
 
@@ -137,7 +141,14 @@ def rank_of(truth: list[str], candidates: list[list[str]]) -> int | None:
 def outcome(record: dict, threshold: float) -> dict:
     label = record["label"]
     truth = sorted(label["answer_cells"])
-    channels = rows(record["heat"]), rows(record["star"]), rows(record["amb"]), label["width"], label["height"]
+    channels = (
+        rows(record["heat"]),
+        rows(record["star"]),
+        rows(record["amb"]),
+        label["width"],
+        label["height"],
+        record["font"],
+    )
     result = answer(*channels, threshold, max_candidates=TOP)
     hinted = answer(*channels, threshold, max_candidates=TOP, hint=len(truth))
     return {

@@ -23,7 +23,6 @@ LOST_MIN_UNDECIDED = 7
 LOST_UNDECIDED_SHARE = 0.8
 
 STAR_MIN_SCORE = 0.5
-STAR_DISTANCE_IN_FONTS = 0.73  # measured median distance from a star to its atom, in font sizes
 STAR_DEDUPE = 6.0  # px; one glyph can give two equal adjacent peaks
 STAR_PAIR_RANGE = (0.4, 2.0)  # a star and a centre pair up within this range of the typical pair distance
 
@@ -73,12 +72,17 @@ class Grid:
         row = min(2, int(peak.y // (self.height / 3)))
         return f"{chr(65 + column)}{1 + row}"
 
-    def drawn_distance(self, peak: Peak, across: str) -> float:
-        column, row = ord(self.cell(peak)[0]) - 65, int(self.cell(peak)[1]) - 1
-        other_column, other_row = ord(across[0]) - 65, int(across[1]) - 1
-        if other_column != column:
-            return abs(peak.x - max(column, other_column) * self.width / 5)
-        return abs(peak.y - max(row, other_row) * self.height / 3)
+    def nearest_drawn_line(self, peak: Peak) -> tuple[float, str]:
+        lines = []
+        for index in range(1, 5):
+            line = index * self.width / 5
+            across = line + (1e-3 if peak.x < line else -1e-3)
+            lines.append((abs(peak.x - line), self.drawn_cell(Peak(peak.score, across, peak.y))))
+        for index in range(1, 3):
+            line = index * self.height / 3
+            across = line + (1e-3 if peak.y < line else -1e-3)
+            lines.append((abs(peak.y - line), self.drawn_cell(Peak(peak.score, peak.x, across))))
+        return min(lines, key=lambda line: line[0])
 
     def nearest_line(self, peak: Peak) -> tuple[float, str]:
         cell_width, cell_height = self.width // 5, self.height // 3
@@ -112,7 +116,6 @@ class MisplacedStar:
 @dataclass
 class StarCheck:
     conflicts: list[dict] = field(default_factory=list)
-    star_font_size: float | None = None
     misplaced: list[MisplacedStar] = field(default_factory=list)
 
 
@@ -141,7 +144,6 @@ def check_stars(peaks: list[Peak], stars: list[Peak], grid: Grid, threshold: flo
     pairs = [
         (centres[index], stars[star_of[index]]) for index in mutual if low <= distances[index, star_of[index]] <= high
     ]
-    check.star_font_size = typical / STAR_DISTANCE_IN_FONTS
 
     paired_cells = {grid.cell(centre) for centre, _ in pairs}
     paired_centres = {id(centre) for centre, _ in pairs}
@@ -259,7 +261,6 @@ class Verdict:
     undecided_peaks: int
     grid_margin: float | None
     score_margin: float
-    star_font_size: float | None
     misplaced_stars: list[MisplacedStar]
     star_conflicts: list[dict]
 
@@ -277,12 +278,12 @@ def doubt_notes(centres: list[Peak], grid: Grid, ambiguous: list[str], stars: St
     notes = []
     for centre in centres:
         cell, drawn = grid.cell(centre), grid.drawn_cell(centre)
-        margin, across = grid.nearest_line(centre)
         if drawn != cell:
             notes.append({"type": "grid_shift", "cell": cell, "looks_like": drawn})
-        elif margin < HUMAN_MARGIN:
-            notes.append({"type": "near_line", "cell": cell, "other": across, "margin": margin,
-                          "drawn_margin": grid.drawn_distance(centre, across)})
+            continue
+        margin, across = grid.nearest_drawn_line(centre)
+        if margin < HUMAN_MARGIN:
+            notes.append({"type": "near_line", "cell": cell, "other": across, "margin": margin})
     notes += [{"type": "ambiguous", "cell": cell} for cell in ambiguous]
     if stars:
         notes += [
@@ -299,6 +300,7 @@ def doubt_notes(centres: list[Peak], grid: Grid, ambiguous: list[str], stars: St
 def judge(
     peaks: list[Peak],
     grid: Grid,
+    font: float | None,
     threshold: float,
     answer: set[str],
     scores: dict[str, float],
@@ -308,6 +310,11 @@ def judge(
     centres = [peak for peak in peaks if peak.score >= threshold]
     margins = [grid.nearest_line(centre)[0] for centre in centres]
     margin = min(margins, default=float("inf"))
+    shifted = [grid.drawn_cell(centre) != grid.cell(centre) for centre in centres]
+    drawn_margin = min(
+        (grid.nearest_drawn_line(centre)[0] for centre, shift in zip(centres, shifted) if not shift),
+        default=float("inf"),
+    )
     score_margin = min(abs(score - threshold) for score in scores.values())
     star_variant = is_star_variant(stars)
     star_check = check_stars(peaks, stars, grid, threshold, answer) if star_variant else None
@@ -327,13 +334,12 @@ def judge(
             "star_check": bool(star_check and star_check.conflicts),
         }
     )
-    star_font_size = star_check.star_font_size if star_check else None
     misleading = holding(
         {
-            "near_line": margin < HUMAN_MARGIN,
-            "grid_shift": any(grid.drawn_cell(centre) != grid.cell(centre) for centre in centres),
-            "star_cell": bool(star_check and star_check.misplaced),
-            "tiny_font": star_font_size is not None and star_font_size < SMALL_FONT,
+            "near_line": drawn_margin < HUMAN_MARGIN,
+            "grid_shift": any(shifted),
+            "star_cell": bool(star_check and any(star.misleading for star in star_check.misplaced)),
+            "tiny_font": font is not None and font < SMALL_FONT,
         }
     )
     name = (
@@ -351,7 +357,6 @@ def judge(
         undecided_peaks=undecided,
         grid_margin=margin if margins else None,
         score_margin=score_margin,
-        star_font_size=star_font_size,
         misplaced_stars=star_check.misplaced if star_check else [],
         star_conflicts=star_check.conflicts if star_check else [],
     )
@@ -373,6 +378,7 @@ def answer(
     ambiguous_rows: np.ndarray | None,
     width: int,
     height: int,
+    font: float | None,
     threshold: float,
     max_candidates: int = 10,
     hint: int | None = None,
@@ -390,5 +396,5 @@ def answer(
     costs = set_costs([grid.cell(centre) for centre in centres], toggles, moves)
     candidates = ranked_sets(costs, thresholded, scores, hint, max_candidates)
     confidence = min([float(toggles.min())] + [move.cost for move in moves])
-    verdict = judge(peaks, grid, threshold, set(thresholded), scores, stars, ambiguous)
+    verdict = judge(peaks, grid, font, threshold, set(thresholded), scores, stars, ambiguous)
     return Answer(candidates[0], candidates, confidence, scores, ambiguous, verdict)

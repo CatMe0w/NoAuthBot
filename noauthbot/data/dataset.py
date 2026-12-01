@@ -15,6 +15,7 @@ from PIL import Image
 from torch.utils.data import IterableDataset, get_worker_info
 
 from noauthbot.data.graph import MoleculeGraph, atom_colours
+from noauthbot.font import font_size
 from noauthbot.peaks import CANVAS, STRIDE
 
 OUT = CANVAS // STRIDE
@@ -133,15 +134,21 @@ def symmetry_targets(label: dict, depths: tuple[int, ...]) -> dict[str, torch.Te
     return {"sym_idx": torch.tensor(pixels, dtype=torch.long), "sym_cls": torch.from_numpy(colours)}
 
 
-def eval_sample(item: Item) -> dict:
+def input_sample(item: Item) -> tuple[dict, Image.Image]:
     key, png, label = item
-    image = to_input(jpeg_roundtrip(Image.open(io.BytesIO(png)).convert("L")))
-    return {"key": key, "label": label, "image": image, "width": label["width"], "height": label["height"]}
+    gray = jpeg_roundtrip(Image.open(io.BytesIO(png)).convert("L"))
+    sample = {"key": key, "label": label, "image": to_input(gray), "width": label["width"], "height": label["height"]}
+    return sample, gray
+
+
+def eval_sample(item: Item) -> dict:
+    sample, gray = input_sample(item)
+    return sample | {"font": font_size(np.asarray(gray))}
 
 
 def train_sample(item: Item, sym_depths: tuple[int, ...]) -> dict:
     label = item[2]
-    return eval_sample(item) | targets(label) | symmetry_targets(label, sym_depths)
+    return input_sample(item)[0] | targets(label) | symmetry_targets(label, sym_depths)
 
 
 def worker_slice() -> tuple[int, int]:
@@ -230,6 +237,8 @@ def collate(batch: list[dict]) -> dict[str, Any]:
         "height": torch.tensor([sample["height"] for sample in batch]),
         "image": stacked("image"),
     }
+    if "font" in batch[0]:
+        out["font"] = [sample["font"] for sample in batch]
     if "heat" not in batch[0]:
         return out
     return (

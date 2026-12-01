@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "app"
-MODULES = ("__init__.py", "decode.py", "peaks.py", "runtime.py")
+MODULES = ("__init__.py", "decode.py", "font.py", "peaks.py", "runtime.py")
 
 HEADER = """---
 title: NoAuthBot

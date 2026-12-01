@@ -13,11 +13,11 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(Path(__file__).parent)]  # to use ../noauthbot/ and the modules next to this file
 
-from grid_font import font_size  # noqa: E402
 from i18n import LANGUAGES, TEXT, language_of  # noqa: E402
 from input_check import check  # noqa: E402
 
 from noauthbot.decode import Answer, answer  # noqa: E402
+from noauthbot.font import font_size  # noqa: E402
 from noauthbot.peaks import CANVAS  # noqa: E402
 from noauthbot.runtime import THRESHOLD, Model  # noqa: E402
 
@@ -90,12 +90,15 @@ def run(path: str) -> Result:
         image = image.resize(size, Image.BICUBIC)  # pyright: ignore[reportAttributeAccessIssue]
 
     rows = model(image)
-    base = decode(rows, image.width, image.height, None)
-    return Result(path, image.width, image.height, rows, check(path), base, font_size(np.asarray(image)))
+    font = font_size(np.asarray(image))
+    base = decode(rows, image.width, image.height, font, None)
+    return Result(path, image.width, image.height, rows, check(path), base, font)
 
 
-def decode(rows: tuple[np.ndarray, np.ndarray, np.ndarray], width: int, height: int, hint: int | None) -> Answer:
-    return answer(*rows, width, height, THRESHOLD, max_candidates=CANDIDATES, hint=hint)
+def decode(
+    rows: tuple[np.ndarray, np.ndarray, np.ndarray], width: int, height: int, font: float | None, hint: int | None
+) -> Answer:
+    return answer(*rows, width, height, font, THRESHOLD, max_candidates=CANDIDATES, hint=hint)
 
 
 def gate_of(result: Result) -> str | None:
@@ -196,7 +199,7 @@ def hinted(stage: Stage, hint: int | None) -> Stage:
     if not isinstance(stage, Answering) or hint == stage.hint:
         return stage
     result = stage.result
-    candidates = decode(result.rows, result.width, result.height, hint).candidates
+    candidates = decode(result.rows, result.width, result.height, result.font, hint).candidates
     return replace(stage, candidates=candidates, hint=hint, index=0)
 
 
@@ -255,7 +258,7 @@ def note_text(note: dict, text: dict, font: float | None) -> str | None:
         return text["grid_shift"].format(looks_like=note["looks_like"], cell=note["cell"])
     if note["type"] == "near_line":
         first, second = sorted([note["cell"], note["other"]])
-        margin = note["drawn_margin"]
+        margin = note["margin"]
         if font is not None and margin < ON_LINE * font / 24:
             return text["on_line"].format(first=first, second=second, cell=note["cell"])
         return text["near_line"].format(first=first, second=second, cell=note["cell"], px=math.floor(margin) + 1)
