@@ -16,6 +16,7 @@ sdk_version: 6.31.0
 python_version: "3.12"
 app_file: app/app.py
 pinned: false
+short_description: 'Defeating "Chiral Carbon CAPTCHA" (aka NeoAuthBot)'
 ---
 """
 
