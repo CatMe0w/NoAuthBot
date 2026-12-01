@@ -4,7 +4,11 @@
 
 ## Quick start
 
-Try our [demo](https://huggingface.co/spaces/catme0w/NoAuthBot) on Hugging Face!
+Try our demo on Hugging Face!
+
+[![Open in Spaces](https://huggingface.co/datasets/huggingface/badges/resolve/main/open-in-hf-spaces-xl-dark.svg)](https://huggingface.co/spaces/catme0w/NoAuthBot)
+
+---
 
 To run the app locally, without cloning the repository:
 
